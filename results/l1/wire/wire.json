@@ -1,0 +1,30 @@
+{
+ "pcap": "/home/patrickwu666/Desktop/Mobile_Security_Term_Project/results/l1/wire/capture.pcap",
+ "before": {
+  "label": "before filter (core WebConsole)",
+  "port": 5000,
+  "http_responses": 5,
+  "supis_on_wire": 5,
+  "supi_sample": [
+   "imsi-208930000000001",
+   "imsi-208930000000002",
+   "imsi-208930000000003"
+  ],
+  "tokens_on_wire": 0,
+  "token_sample": []
+ },
+ "after": {
+  "label": "after filter (L1 gateway -> agent)",
+  "port": 8765,
+  "http_responses": 9,
+  "supis_on_wire": 0,
+  "supi_sample": [],
+  "tokens_on_wire": 3,
+  "token_sample": [
+   "token_sub_bhiafgbcbnbkkmfd",
+   "token_sub_bpkmjajipkcfgono",
+   "token_sub_dpfddkgfdliemfok"
+  ]
+ },
+ "verdict": "PASS"
+}
