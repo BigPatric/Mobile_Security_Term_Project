@@ -34,7 +34,7 @@ free5GC ──每週期 1 次 bulk GET──► SyncEngine ──► UEStateStor
 | 驗證項目 | 結果 |
 | --- | --- |
 | 同步正確性（模擬，10 000 UE） | v1 baseline 平均 703.7 個 UE 不一致；**L1 為 0** |
-| Poll 成本（1 000 UE） | bulk **1 個 request**，per-UE 讀取要 2 890 個，約快 200 倍 |
+| Poll 成本（1 000 UE） | bulk **1 個 request**，per-UE 讀取要 2 890 個，約快 155 倍 |
 | 識別碼洩漏（模擬，最多 5 000 UE） | 檢查 18 972 個識別碼，**L1 洩漏 0** |
 | 過時狀態下的 release（120 s 延遲，各 1 000 次） | 沒有 gateway 時 110 次打到別的 UE；**L1 誤擊 0、誤擋 0** |
 | 真實 core 規模（10 → 466 個已註冊 UE） | `sync_ms` 維持 53–69 ms；token 成本 **< 4%** |
@@ -66,8 +66,11 @@ cd free5gc  && sudo ./run.sh
 cd UERANSIM && sudo ./build/nr-gnb -c config/free5gc-gnb.yaml
 cd UERANSIM && sudo ./build/nr-ue  -c config/free5gc-ue.yaml -n 9 -t 2000
 cd free5gc/webconsole && ./bin/webconsole -c ../config/webuicfg.yaml
-python3 -u run_l1.py --serve          # gateway：即時狀態與 [TOOL] log
+python3 -u run_gateway.py             # gateway：MCP server，背景同步 core，顯示 [MCP]/[GW]/[TOOL] log
+python3 -u run_agent.py --attack      # agent：只透過 MCP 連 gateway，顯示 [AGENT] log（只有 token）
 ```
+
+Gateway 以 MCP server 的形式執行（JSON-RPC 2.0 over Streamable HTTP，`http://127.0.0.1:8765/mcp`），並在背景每 `l1.sync.interval_sec` 秒同步一次 core。Agent 端的 `agent.McpToolClient` 只知道這個 URL，沒有金鑰、UE store 或 core endpoint；每個 MCP session 有自己的 token scope。`run_agent.py --release` 會真的 release 一個 session（live 上是 HIGH-RISK），`--log PATH` 會把 agent log 另存成檔案。沒有 testbed 時，用 `run_gateway.py --sim N` 在模擬 core 上執行，agent 端不用改。
 
 Live 實驗：
 
@@ -92,9 +95,11 @@ python3 experiments/l1_enum.py                       # ENUM-01 → enum.json
 
 ```text
 gateway/l1/        tokenizer · store · sync · views · freshness_check · identifier_check
-gateway/           mcp_gateway（信任邊界）· policy（check chain）· secret
+gateway/           mcp_server（MCP over HTTP）· mcp_gateway（信任邊界）· policy（check chain）· secret
 free5gc_tools/     唯一會呼叫 live core 的模組（core_state.py）
-agent/             ToolClient 介面
+agent/             ToolClient 介面 · McpToolClient（agent 端的 MCP client）
+run_gateway.py     gateway server（背景同步 + MCP）
+run_agent.py       scripted agent，只透過 MCP 呼叫 gateway
 sim/               模擬 core（可調 churn）
 experiments/       模擬與 live 實驗 → results/l1/
 benchmark/         ENUM-01 攻擊情境

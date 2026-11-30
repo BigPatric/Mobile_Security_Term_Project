@@ -7,15 +7,10 @@ reference. It talks to a ToolClient, whose entire contract is:
     list_schema() -> list[dict]        # tool declarations advertised to the LLM
     invoke(name, arguments) -> dict    # call a tool, return its JSON result
 
-Today the only implementation is `LocalToolClient` (in-process calls straight to
-the tool registry). When the Secure MCP Gateway is built, an `McpToolClient`
-implementing the SAME interface drops in here and the agent code does not change.
+The agent is calling through the McpToolClient interface, which is same to the
+original ToolClient interface. This is what makes the "gateway" transparent to the agent: 
+the agent code does not change when the Secure MCP Gateway is built.
 
-This is what makes the agent "gateway-ready": the enforcement point — identifier
-tokenization, synchronized views, freshness checks — lives BEHIND this
-seam (in the gateway), not inside the agent. The agent only ever sees opaque
-tool names, whatever identifier tokens it is handed, and JSON results; it has no
-knowledge of whether a tool ran locally or behind a remote MCP gateway.
 """
 
 from __future__ import annotations

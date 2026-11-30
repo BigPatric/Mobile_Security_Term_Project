@@ -112,14 +112,14 @@ L1 在任何規模下都不會和 core 不一致，也不會把 session 算到�
 
 | UEs | bulk req | bulk KB | bulk ms | per-UE req | per-UE ms |
 |----:|---------:|--------:|--------:|-----------:|----------:|
-| 1 000 | **1** | 273.9 | 15.5 | 2 890 | 3 155 |
-| 5 000 | **1** | 1 382.6 | 60.6 | 14 487 | — |
+| 1 000 | **1** | 273.9 | 20.6 | 2 890 | 3 189 |
+| 5 000 | **1** | 1 382.6 | 84.9 | 14 487 | — |
 
-不論 N 多大，每週期都只要 1 個 bulk request，在 1000 個 UE 時比 per-UE 快約 200 倍。Staleness 與 poll 間隔的關係：1 s → 1.23% 的讀取為 stale，2 s → 2.55%，5 s → 6.31%，30 s → 28.1%。2 s 的間隔（每分鐘 30 個 request）可把誤差維持在約 2.5%。
+不論 N 多大，每週期都只要 1 個 bulk request，在 1000 個 UE 時比 per-UE 快約 155 倍。Staleness 與 poll 間隔的關係：1 s → 1.23% 的讀取為 stale，2 s → 2.55%，5 s → 6.31%，30 s → 28.1%。2 s 的間隔（每分鐘 30 個 request）可把誤差維持在約 2.5%。
 
 ### 5.4 Delivery 大小（E3）
 
-在 1000 個 UE 時：完整 dump 為 245 710 bytes；L1 的 **summary 只有 377 bytes**，每頁上限約 7.9 KB（共 18 頁），2 s 的 delta 平均 5 937 bytes，30 個週期中 **0 次強制 resync**。
+在 1000 個 UE 時：完整 dump 為 245 710 bytes；L1 的 **summary 只有 377 bytes**，每頁上限約 7.9 KB（共 18 頁），2 s 的 delta 平均 5 937 bytes，30 個週期中 **0 次強制 resync**。在 5000 個 UE 時則相反：每 2 s 約有 320 個 UE 變動，超過 delta 上限 `max_changes`（100），因此 30 個週期**全部**回傳 `resync_required`（見 §6）。
 
 ### 5.5 識別碼洩漏（E4）
 
@@ -148,7 +148,7 @@ Gateway 關閉時，過時的 release 越來越容易打到*另一個* UE（120 
 
 ### 5.7 Gateway 延遲（E6）
 
-每次呼叫的計算延遲在次毫秒到數毫秒之間：1000 個 UE 時，`get_ue` 0.07 ms、summary 0.89 ms、list-page 3.2 ms；5000 個 UE 時一個完整 poll 週期約 61 ms。在 **live** core 上，對 WebConsole 的真實 bulk-GET round-trip 每週期為 **53–69 ms**（下表的 `sync_ms` 欄），這是網路 round-trip，而非 gateway 的計算時間。
+每次呼叫的計算延遲在次毫秒到數毫秒之間：1000 個 UE 時，`get_ue` 0.07 ms、summary 0.90 ms、list-page 3.2 ms；5000 個 UE 時一個完整 poll 週期約 63 ms。在 **live** core 上，對 WebConsole 的真實 bulk-GET round-trip 每週期為 **53–69 ms**（下表的 `sync_ms` 欄），這是網路 round-trip，而非 gateway 的計算時間。
 
 ### 5.8 Live scale：更新成本與 secret 的代價
 
@@ -162,7 +162,7 @@ Gateway 關閉時，過時的 release 越來越容易打到*另一個* UE（120 
 | 176 | 68.8 | 8.44 | 28.1 | 0.748 | 0.136 | ✓ |
 | 466 | 53.2 | 25.9 | 74.3 | 1.917 | 0.369 | ✓ |
 
-**更新路徑與 N 無關**：從 10 到 466 個 UE，`sync_ms` 都維持在 53–69 ms，因為每個週期永遠只有一個 bulk request，成本由網路 round-trip 主導。**Secret 幾乎是免費的**：466 個 UE 時，完整的冷啟動 mint 是 1.9 ms（約一個週期的 3.6%），而且每個小時 epoch 只付一次；其他週期從 cache 重新取得 token 只要 0.37 ms。在每個週期、每種規模下，token 都**唯一且穩定**（沒有碰撞）。View 隨 N 成長，但每頁大小有上限。因此 privacy 與 synchronization 在真實硬體上同樣能同時成立，不只是在模擬中。
+**更新路徑與 N 無關**：從 10 到 466 個 UE，`sync_ms` 都維持在 53–69 ms，因為每個週期永遠只有一個 bulk request，成本由網路 round-trip 主導。**Secret 幾乎是免費的**：466 個 UE 時，完整的冷啟動 mint 是 1.9 ms（約一個週期的 3.6%），而且每個小時 epoch 只付一次；其他週期從 cache 重新取得 token 只要 0.37 ms。在每個週期、每種規模下，token 都**唯一且穩定**（沒有碰撞）。`view_ms`／`view_kb` 量的是**所有頁合計**（`view_rows` = N），所以隨 N 線性成長；agent 實際每次拿到的單頁大小有上限（每頁 50 個 UE）。因此 privacy 與 synchronization 在真實硬體上同樣能同時成立，不只是在模擬中。
 
 ![Live update cost vs. scale：從 10 到 466 個已註冊 UE，sync_ms 平穩維持在 53–69 ms，冷／暖 token mint 成本都接近零。](figures/live_scale.svg)
 
@@ -181,6 +181,8 @@ Gateway 關閉時，過時的 release 越來越容易打到*另一個* UE（120 
 - **L1 不判斷意圖。** 被劫持的 agent 仍可 release 它合法看得到的 session；L1 只保證 release 會打中正確的 session，否則什麼都不做。
 - **殘餘的可連結性。** Timing 關聯以及罕見的 DNN/slice 組合仍可能把某個行為串回特定 UE；rotation 消除的是*透過識別碼*的串接，而不是 side-channel。
 - **Testbed。** 只有一個 AMF／一個 SMF；我們的 testbed 中 data-plane ping 無法使用（UE tunnel 無法路由到 probe 目標），因此 release 的權威證據是 SMF context 消失的轉變，而非 ping。依照 testbed 設定，OAuth 為關閉狀態。
+- **Delta 有規模上限。** `get_changes` 每次最多送 `max_changes`（預設 100）筆變動，超過就要求 agent resync。模擬 churn 下，1000 個 UE 時 30 個週期 0 次 resync，但 5000 個 UE 時每 2 s 約 320 筆變動，30 個週期**全部** resync（E3），agent 只能退回 summary + 分頁重讀。`max_changes` 必須隨 N × churn × poll 間隔調整，或改用分頁的 delta。
+- **Live 的 SMF 抽查未實際觸發。** 所有 live 規模共 550 次 SMF 抽查，`audit_dead` 都是 0，因為量測期間沒有發生 out-of-band release。偵測 AMF/SMF 不一致的機制目前只在模擬（E1、E5）和單元測試中驗證過。
 - **無法使用 push。** 目前設計採用 polling，是因為 free5GC v4.1.0 從不發送 event notification；支援 push 的 core 可以進一步降低 staleness。
 - **Live 規模上限。** 單機 free5GC + UERANSIM testbed 達不到 1 000 個同時在線的 live UE。UERANSIM 的 `-n` 上限是 512，而一次啟動數百個 UE 會造成 registration storm，讓唯一的 gNB 與 core 的 NF 飽和：timer 逾時、UE 執行 **local PDU-session release**（自行拆除 session 而不通知網路），負載夠高時 NF 會 crash。由於 local release 不會被 AMF 看到，殘留的「ghost」context 會在 UE crash 或重啟的多次執行間累積，回報的註冊數可能遠超過實際 attach 的數量（多次執行後我們觀察到 >2 000），直到重啟 core 清掉記憶體中的狀態為止。因此 live 評估只做到能穩定註冊的最大規模（466 個 UE），1 000–10 000 則依賴模擬 core。這種網路不知情的 release 不斷累積，本身正是 L1 每週期 SMF 抽查（§3.2、E5）要偵測的 AMF/SMF staleness 問題。
 
