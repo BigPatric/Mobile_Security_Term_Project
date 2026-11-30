@@ -35,7 +35,7 @@ free5GC ──每週期 1 次 bulk GET──► SyncEngine ──► UEStateStor
 | --- | --- |
 | 同步正確性（模擬，10 000 UE） | v1 baseline 平均 703.7 個 UE 不一致；**L1 為 0** |
 | Poll 成本（1 000 UE） | bulk **1 個 request**，per-UE 讀取要 2 890 個，約快 155 倍 |
-| 識別碼洩漏（模擬，最多 5 000 UE） | 檢查 18 972 個識別碼，**L1 洩漏 0** |
+| Identifier leakage（模擬，最多 5 000 UE） | 檢查 18 972 個識別碼，**L1 洩漏 0** |
 | 過時狀態下的 release（120 s 延遲，各 1 000 次） | 沒有 gateway 時 110 次打到別的 UE；**L1 誤擊 0、誤擋 0** |
 | 真實 core 規模（10 → 466 個已註冊 UE） | `sync_ms` 維持 53–69 ms；token 成本 **< 4%** |
 | 真實 release | SMF `ReleaseSMContext` → HTTP 204，agent 看不到真實 SUPI |

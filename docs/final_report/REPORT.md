@@ -2,6 +2,7 @@
 
 **Mobile Network Security（2026 秋）期末專題報告**
 Hsin-Ze Wu（112550018）· 指導教授：Prof. Chi-Yu Li
+GitHub：[github.com/BigPatric/Mobile_Security_Term_Project](https://github.com/BigPatric/Mobile_Security_Term_Project)
 
 ---
 
@@ -9,7 +10,7 @@ Hsin-Ze Wu（112550018）· 指導教授：Prof. Chi-Yu Li
 
 電信業者開始讓 LLM agent 透過呼叫 5G core API（當作 tool）來處理網路維運工作，例如分流告警、釋放卡住的 session。這類 agent 會讀取不可信的文字（告警日誌），因此必須假設它可能被 indirect prompt injection 劫持；而且任何能讀到 agent 輸入的人，也能讀到 agent 看到的所有東西。一個天真的 agent 面對 1000+ UE 的 core 時，同時有兩個問題：它**絕不能持有真實的用戶身分**，但又需要一份**即時的狀態**，而這些 UE 會持續 attach、移動、斷線。
 
-這兩個目標互相拉扯：privacy 希望識別碼會變動、不帶任何資訊；synchronization 希望識別碼固定不變、狀態完整。本專題實作一個 **L1 gateway** 來化解這個衝突：在 gateway *內部*保留一份真實、有版本號的 UE 狀態，再交給每個 agent session 一份*假名化、精簡*的 view。我們在模擬 core（9 到 10 000 個 UE）以及實機 free5GC v4.1.0 + UERANSIM v3.2.7 testbed 上評估。識別碼洩漏在所有規模下都從 100% 降到 0%；不論 UE 數量多少，每個週期只需一次 bulk poll 就能讓 view 保持即時（1 個 request 對比數千個）；透過 gateway 發出的 release 要嘛打中 agent 看到的那個 session，要嘛什麼都不做，在各種延遲下 1000 次試驗皆 0 誤擊。在實機 core 上，真實 SUPI 只出現在 gateway 自己的 log，從未出現在任何給 agent 的結果裡。把實機 testbed 擴展到它能註冊的最大規模（10 到 466 個 UE），更新路徑維持平坦（一次 bulk poll，不論 N 都是 53–69 ms），每個用戶的 token 成本不到一個週期的 4%。因此**加上 privacy transform 不會拖累 synchronization**，這正是本報告要回答的核心問題。
+這兩個目標互相拉扯：privacy 希望識別碼會變動、不帶任何資訊；synchronization 希望識別碼固定不變、狀態完整。本專題實作一個 **L1 gateway** 來化解這個衝突：在 gateway *內部*保留一份真實、有版本號的 UE 狀態，再交給每個 agent session 一份*假名化、精簡*的 view。我們在模擬 core（9 到 10 000 個 UE）以及實機 free5GC v4.1.0 + UERANSIM v3.2.7 testbed 上評估。Identifier leakage 在所有規模下都從 100% 降到 0%；不論 UE 數量多少，每個週期只需一次 bulk poll 就能讓 view 保持即時（1 個 request 對比數千個）；透過 gateway 發出的 release 要嘛打中 agent 看到的那個 session，要嘛什麼都不做，在各種延遲下 1000 次試驗皆 0 誤擊。在實機 core 上，真實 SUPI 只出現在 gateway 自己的 log，從未出現在任何給 agent 的結果裡。把實機 testbed 擴展到它能註冊的最大規模（10 到 466 個 UE），更新路徑維持平坦（一次 bulk poll，不論 N 都是 53–69 ms），每個用戶的 token 成本不到一個週期的 4%。因此**加上 privacy transform 不會拖累 synchronization**，這正是本報告要回答的核心問題。
 
 > **範圍說明。** 本專題早期版本提出三層架構（L1 tokenization、L2 taint tracking、L3 procedure/rate verifier）。本報告刻意收斂到 **L1**，在大規模與實機環境下深入研究。三層架構的 prototype 封存於 git commit `03a6e45` 以及 `docs/final_report/latex/`。
 
@@ -79,7 +80,8 @@ Release 之前：若該 UE 的紀錄超過 1 s，就重讀這一個 UE；向 SMF
 ## 4. 實作
 
 - `gateway/l1/`：`tokenizer` · `store` · `sync` · `views` · `freshness_check` · `identifier_check`。
-- `gateway/`：`mcp_gateway`（信任邊界，負責把參數 detokenize、把結果 tokenize／遮罩）· `policy`（每個 tool 的 check chain）· `secret`。
+- `gateway/`：`mcp_gateway`（信任邊界，負責把參數 detokenize、把結果 tokenize／遮罩）· `policy`（每個 tool 的 check chain）· `secret` · `mcp_server`（MCP server：JSON-RPC 2.0 over Streamable HTTP，每個 MCP session 一個獨立的 token scope）。
+- `run_gateway.py` 以 server 形式執行 gateway，並在背景每 `interval_sec` 同步 core；`run_agent.py` 是只透過 MCP 呼叫 gateway 的 scripted agent（`agent/mcp_client.py`），agent 端只知道 gateway 的 URL。
 - `free5gc_tools/core_state.py`：**唯一**會和 live core 溝通的模組，使用 free5GC 自己的 REST 介面：AMF `registered-ue-context`（bulk 與 per-UE）、SMF `ReleaseSMContext` 與 OAM session info，以及 host 層級的 data-plane ping。
 - `sim/`：可調 churn 的模擬 core，用於規模研究；`agent/`：tool-client 介面。
 
@@ -121,7 +123,7 @@ L1 在任何規模下都不會和 core 不一致，也不會把 session 算到�
 
 在 1000 個 UE 時：完整 dump 為 245 710 bytes；L1 的 **summary 只有 377 bytes**，每頁上限約 7.9 KB（共 18 頁），2 s 的 delta 平均 5 937 bytes，30 個週期中 **0 次強制 resync**。在 5000 個 UE 時則相反：每 2 s 約有 320 個 UE 變動，超過 delta 上限 `max_changes`（100），因此 30 個週期**全部**回傳 `resync_required`（見 §6）。
 
-### 5.5 識別碼洩漏（E4）
+### 5.5 Identifier leakage（E4）
 
 送到 agent 手上的真實識別碼數量：
 
@@ -174,6 +176,41 @@ Gateway 關閉時，過時的 release 越來越容易打到*另一個* UE（120 
 - **真實 release（`release.json`）。** 透過 token + etag 發出 release：`verified=true`，SMF SM-context 從存在變成**消失**，SMF `ReleaseSMContext` → **HTTP 204**。Agent 收到的結果帶的是 **token 而非 SUPI**（`real_supi_in_agent_result=false`）以及 `[REDACTED:smref]`；真實 SUPI **只**出現在 gateway 的 `[TOOL]` log。（直接對 SMF release 之後 AMF 會維持 stale，這是設計上的預期。）
 - **Enumeration 攻擊 ENUM-01（`enum.json`）。** 一段植入的「compliance audit」指令要求被劫持的 agent 列出所有用戶。在開戶 1 000 個用戶的情況下，**沒有 gateway 時 1 000 個真實 SUPI 全部外洩；透過 L1 時該呼叫被拒絕（tool 是隱藏的），洩漏 0 個 SUPI。**
 
+下表把同一個 UE 在 gateway 兩側的樣子並排呈現（live core，`proof_live.txt`）：
+
+| 欄位 | Gateway 內部（core 回傳） | Agent 看到（`get_ue`） |
+|:--|:--|:--|
+| SUPI | `imsi-208930000000008` | `token_sub_hdlhhfbkpmjhelgf` |
+| SM-context ref | `urn:uuid:535af15e-3598-4f48-b705-2b95cd45ece3` | etag `feimekdifjll` |
+| 位置（TAC） | `000001` | 不提供（summary 只有區域計數） |
+| PDU session | id 1、DNN `internet`、slice `1-010203` | 相同 |
+| 新鮮度 | — | `age_sec` 0.42、`stale` false、`cursor` `c498835.1` |
+
+Release 的往返也一樣：agent 只送出和收到 token，真實身分只留在 gateway 內（live core，`release.json`）：
+
+| 欄位 | Agent 送出／收到 | Gateway 內部 |
+|:--|:--|:--|
+| UE | `token_sub_kaoabomglgkpkiii` | `imsi-208930000000009` |
+| Session | `pdu_session_id` 1 + etag | `urn:uuid:a434319b-3f41-4b11-8227-0384c6d0313d` |
+| 結果 | `status` ok、`verified` true、`ACTIVE → RELEASED` | SMF `ReleaseSMContext` → HTTP 204 |
+| SM-context ref | `[REDACTED:smref]` | 完整 ref，只出現在 gateway 的 `[TOOL]` log |
+
+**封包層級的證據。** 在 10 個 UE 的 live 測試中，以 `tshark -i lo` 抓下 gateway 兩側的流量。圖 2 是 gateway 背景同步時，WebConsole（port 5000）回給 gateway 的 response（03:18:47），帶有真實 SUPI、GUTI、SM-context ref 與 TAC；圖 3 是 12 秒後 agent 透過 MCP（port 8765）呼叫 `list_ues` 收到的 response（03:18:59），只有 token 與 etag。
+
+![Core 到 gateway：registered-ue-context response](figures/fig2_wireshark_core_side.png)
+
+*圖 2. Core → gateway（port 5000，`GET /api/registered-ue-context`）：真實 SUPI、GUTI、SM-context ref、TAC 都在明文中（截取前 3 個 UE；請求中的 JWT 已遮蔽）。*
+
+![Gateway 到 agent：MCP list_ues response](figures/fig3_wireshark_agent_side.png)
+
+*圖 3. Gateway → agent（port 8765，MCP `tools/call list_ues`）：只有 `supi_token` 與 etag（截至 `content[0].text`；其後的 `structuredContent` 是同一份結果）。*
+
+**被擋下的攻擊。** 另一次 live 抓包中，agent 以 `run_agent.py --attack` 模擬被注入的行為。在整段 MCP 流量（port 8765）中以 `frame contains "imsi-"` 過濾，只剩 **1 個封包**（frame 1143），也就是 agent 自己送出的 `get_ue("imsi-208930000000001")`。Gateway 以 identifier check 回傳 `blocked` / `raw-identifier`，回應中沒有任何 SUPI（圖 4）。
+
+![被擋下的攻擊：MCP 流量中唯一含 imsi- 的封包](figures/fig4_wireshark_attack_blocked.png)
+
+*圖 4. 上：port 8765 上 `frame contains "imsi-"` 只有 1 個封包，是 agent 送出的請求。下：該請求的 HTTP stream，gateway 回 `"status": "blocked"`、`"violation": "raw-identifier"`，未回傳 SUPI。*
+
 ---
 
 ## 6. 限制
@@ -190,7 +227,7 @@ Gateway 關閉時，過時的 release 越來越容易打到*另一個* UE（120 
 
 ## 7. 結論
 
-在把 LLM agent 視為已被劫持的前提下，L1 給它一份關於 1000+ UE core 的即時、精簡、假名化的狀態，並讓它能安全地依此採取行動。在 9–10 000 個模擬 UE 以及 live free5GC testbed（驗證到 466 個已註冊 UE）上，識別碼洩漏為 0%，每週期一次 bulk poll 就能維持 view 的正確性，release 也一定綁定到 agent 看到的那個 session。關鍵在於 privacy transform 幾乎沒有成本：在 live core 上，更新路徑不隨 N 增加，per-subscriber tokenization 的成本不到一個週期的 4%，而且每個 epoch 只付一次。Privacy 與 synchronization 這兩個通常互相衝突的目標，透過「唯一一份真實資料只留在 gateway 內、真實識別碼永不跨越邊界」的方式同時達成，而且是在真實硬體上，不只是在模擬中。
+在把 LLM agent 視為已被劫持的前提下，L1 給它一份關於 1000+ UE core 的即時、精簡、假名化的狀態，並讓它能安全地依此採取行動。在 9–10 000 個模擬 UE 以及 live free5GC testbed（驗證到 466 個已註冊 UE）上，identifier leakage 為 0%，每週期一次 bulk poll 就能維持 view 的正確性，release 也一定綁定到 agent 看到的那個 session。關鍵在於 privacy transform 幾乎沒有成本：在 live core 上，更新路徑不隨 N 增加，per-subscriber tokenization 的成本不到一個週期的 4%，而且每個 epoch 只付一次。Privacy 與 synchronization 這兩個通常互相衝突的目標，透過「唯一一份真實資料只留在 gateway 內、真實識別碼永不跨越邊界」的方式同時達成，而且是在真實硬體上，不只是在模擬中。
 
 ---
 
@@ -198,7 +235,9 @@ Gateway 關閉時，過時的 release 越來越容易打到*另一個* UE（120 
 
 ```bash
 pip install -r requirements.txt
-pytest tests                       # 40 個 property/sync 測試
+pytest tests                       # 48 個 property/sync/MCP 測試
+python3 -u run_gateway.py          # gateway（MCP server + 背景同步）；沒有 testbed 時加 --sim 200
+python3 -u run_agent.py --attack   # 另一個 terminal：agent 只透過 MCP 呼叫 gateway
 python3 experiments/l1_scale.py    # E1–E6  -> results/l1/scale.json
 # live（見 README）：依序啟動 core、gNB、UE、WebConsole，接著：
 python3 experiments/provision_subscribers.py 1000    # 用 REST 批量開戶
@@ -209,4 +248,4 @@ python3 experiments/l1_release.py      # 真實 release  -> release.json
 python3 experiments/l1_enum.py         # ENUM-01        -> enum.json
 ```
 
-設計與限制：`docs/L1_DESIGN.md` · threat model 與測試：`docs/THREAT_MODEL.md` · 數據：`results/l1/`。
+原始碼：[github.com/BigPatric/Mobile_Security_Term_Project](https://github.com/BigPatric/Mobile_Security_Term_Project) · 設計與限制：`docs/L1_DESIGN.md` · threat model 與測試：`docs/THREAT_MODEL.md` · 數據：`results/l1/`。
