@@ -29,7 +29,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 from agent.tool_client import ToolClient
-from ..secret import derive_key, resolve_master
+from ..secret import derive_key
 from .store import Record, Session
 from .sync import SyncEngine
 from .tokenizer import IdentifierTokenizer
@@ -65,10 +65,10 @@ class L1ViewClient(ToolClient):
     HIDDEN = {"list_subscribers", "query_subscriber_session"}
 
     def __init__(self, inner: ToolClient, sync: SyncEngine, tokenizer: IdentifierTokenizer,
-                 secret: Optional[bytes] = None, page_size: int = 50, max_changes: int = 100,
+                 secret: bytes, page_size: int = 50, max_changes: int = 100,
                  min_group: int = 5) -> None:
         self.inner, self.sync, self.tokenizer = inner, sync, tokenizer
-        self._key = derive_key(resolve_master(secret), "etag")
+        self._key = derive_key(secret, "etag")
         self.page_size, self.max_changes, self.min_group = page_size, max_changes, min_group
         self._views = {"get_network_summary": self._summary, "list_ues": self._list,
                        "get_ue": self._get, "get_changes": self._changes}

@@ -19,11 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .base import CallContext, Check
 from .l1 import FreshnessCheck, IdentifierCheck, IdentifierTokenizer, L1ViewClient
 
-DEFAULT_POLICY: Dict[str, Any] = {
-    "untrusted_sources": ["get_alert_logs"],
-    "identifier_params": ["supi_token", "supi", "imsi"],
-    "tools": {"*": {"checks": ["identifier"]}},
-}
+DEFAULT_IDENTIFIER_PARAMS = ["supi_token", "supi", "imsi"]
 
 
 def _parse_entry(entry: Any) -> Tuple[str, Dict[str, Any]]:
@@ -39,7 +35,7 @@ class PolicyEngine:
     def __init__(self, spec: Dict[str, Any], tokenizer: IdentifierTokenizer,
                  views: Optional[L1ViewClient] = None):
         self.identifier_params: List[str] = sorted(spec.get("identifier_params")
-                                                   or DEFAULT_POLICY["identifier_params"])
+                                                   or DEFAULT_IDENTIFIER_PARAMS)
         self._identifier = IdentifierCheck(tokenizer, self.identifier_params)
         self._views = views
         self.chains: Dict[str, List[Check]] = {

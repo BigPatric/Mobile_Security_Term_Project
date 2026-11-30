@@ -38,7 +38,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from ..secret import derive_key, resolve_master
+from ..secret import derive_key
 
 _SUPI_RE = re.compile(r"(?:imsi-)?(\d{15})|imsi-(\d{5,14})(?!\d)")
 _TOKEN_RE = re.compile(r"token_sub_[0-9a-p]{4,}")
@@ -75,7 +75,7 @@ class IdentifierTokenizer:
     TOKEN_PREFIX = "token_sub_"
     DIGEST_HEX = 16                           # 64 bits
 
-    def __init__(self, secret: Optional[bytes] = None, scope: str = "",
+    def __init__(self, secret: bytes, scope: str = "",
                  epoch_sec: float = 0, grace_sec: float = 0,
                  now_fn: Callable[[], float] = time.time,
                  population: Optional[Callable[[], Tuple[Any, Iterable[str]]]] = None,
@@ -85,7 +85,7 @@ class IdentifierTokenizer:
         mapping is re-derived from the synchronized UE population, not replicated."""
         if epoch_sec and grace_sec > epoch_sec:
             raise ValueError("grace_sec must not exceed epoch_sec (one previous epoch is kept)")
-        self._key = derive_key(resolve_master(secret), "tokenize")
+        self._key = derive_key(secret, "tokenize")
         self.scope = scope
         self.epoch_sec, self.grace_sec = float(epoch_sec), float(grace_sec)
         self._now = now_fn                    # wall clock: gateway instances must agree on epochs
