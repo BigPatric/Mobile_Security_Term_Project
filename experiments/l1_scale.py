@@ -131,20 +131,15 @@ def e2():
             bulk = (core.requests, core.bytes, (time.perf_counter() - t) * 1e3)
             core.requests = core.bytes = 0
             t = time.perf_counter()
-            if n <= 1000:                                        # v1: list, then 2-3 GETs per UE
-                cs.wc_get("/api/subscriber")
-                for s in core.supis:
-                    cs.subscriber_profile(s)
-                    for p in cs.registered_ue_context(s)["pdu_sessions"]:
-                        cs.user_plane_activated(p["sm_context_ref"])
-                ms = (time.perf_counter() - t) * 1e3
-            else:        # one TCP connection per request runs out of local ports: count only
-                v1 = core.tools()
-                v1["list_subscribers"]()
-                for s in core.supis:
-                    v1["query_subscriber_session"](s)
-                ms = None
+            cs.wc_get("/api/subscriber")                        # v1: list, then 2-3 GETs per UE
+            for s in core.supis:
+                cs.subscriber_profile(s)
+                for p in cs.registered_ue_context(s)["pdu_sessions"]:
+                    cs.user_plane_activated(p["sm_context_ref"])
+            ms = (time.perf_counter() - t) * 1e3
             per = (core.requests, core.bytes, ms)
+            if n >= 1000:    # one TCP connection per request: let TIME_WAIT ports drain before the next N
+                time.sleep(60)
         finally:
             srv.shutdown()
             srv.server_close()
@@ -216,10 +211,11 @@ def e4():
             + [tools["get_alert_logs"]("a")]
         # v1 replaced SUPIs only
         import re
-        v1 = re.sub(r"(?:imsi-)?\d{15}", "token", json.dumps(raw))
+        raw = json.dumps(raw)
+        v1 = re.sub(r"(?:imsi-)?\d{15}", "token", raw)
         ids = core.real_identifiers()
-        rows.append({"n": n, "no_gateway": sum(i in json.dumps(raw) for i in ids) if n <= 1000 else None,
-                     "v1": sum(i in v1 for i in ids) if n <= 1000 else None,
+        rows.append({"n": n, "no_gateway": sum(i in raw for i in ids),
+                     "v1": sum(i in v1 for i in ids),
                      "now": sum(i in seen for i in ids), "identifiers_checked": len(ids)})
     return rows
 

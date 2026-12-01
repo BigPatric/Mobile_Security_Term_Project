@@ -18,11 +18,13 @@ GitHub：[github.com/BigPatric/Mobile_Security_Term_Project](https://github.com/
 
 ## 1. 問題與範圍
 
-**情境。** 一個 LLM agent 透過 tool 介面（MCP 風格的邊界）操作 5G core。它可以讀告警日誌、查詢用戶／session 狀態、列出用戶，並觸發 network-initiated PDU-session release。Core 是 free5GC，agent 只能透過 gateway 看到它。
+**動機。** 標準組織已在定義 AI/ML 驅動的網路管理與自動化 [2][3]，研究也已把 LLM agent 放進行動網路的 core [11]；MCP [12] 這類 tool 協定讓 agent 能直接呼叫 core 的管理 API。但 agent 會讀取不可信的文字，而 indirect prompt injection 已被證實能劫持 LLM 應用 [5]，並在正式產品中造成資料外洩 [6]。另一方面，3GPP 把 SUPI 視為必須保護的身分，連在空中介面上都以 SUCI 加密傳送 [4]；把它交給一個可能被劫持的 agent，等於繞過了這層保護。
+
+**情境。** 一個 LLM agent 透過 tool 介面（MCP 風格的邊界 [12]）操作 5G core。它可以讀告警日誌、查詢用戶／session 狀態、列出用戶，並觸發 network-initiated PDU-session release。Core 是 free5GC [13]，agent 只能透過 gateway 看到它。
 
 **兩個互相衝突的需求。**
 
-1. **Privacy。** Agent 永遠不能得知任何真實識別碼（SUPI/IMSI、電話號碼、IMEI、GUTI、UE IP、SM-context reference），也不能得到任何能把兩次觀察串回同一個人的資訊。
+1. **Privacy。** Agent 永遠不能得知任何真實識別碼（SUPI/IMSI、電話號碼、IMEI、GUTI、UE IP、SM-context reference），也不能得到任何能把兩次觀察串回同一個人的資訊。這延續了 3GPP 對 SUPI 的保護要求 [4]。
 2. **Synchronization。** 在 1000+ UE 持續變動的情況下，agent 看到的狀態必須即時、完整，而且不能每一步都把整個 core 倒出來。
 
 只做識別碼 tokenization、但每個 UE 個別重讀的設計無法 scale；做 bulk polling 卻洩漏識別碼的設計則不具 privacy。L1 必須兩者兼顧，此外還要讓 agent 能根據假名化的 view *採取行動*（release session），且不會打中錯的 UE。
@@ -31,7 +33,7 @@ GitHub：[github.com/BigPatric/Mobile_Security_Term_Project](https://github.com/
 
 ## 2. Threat model
 
-- **攻擊者。** Agent 透過它讀到的不可信文字（經由告警日誌的 indirect prompt injection）被**完全劫持**。攻擊者能發出 agent 可發出的任何 tool call，並且**讀到 agent 看到的一切**：每個 view、分頁、delta、錯誤訊息與 etag。
+- **攻擊者。** Agent 透過它讀到的不可信文字（經由告警日誌的 indirect prompt injection [5][6]）被**完全劫持**。我們如同 CaMeL [9] 一樣不信任模型本身，防線放在模型之外。攻擊者能發出 agent 可發出的任何 tool call，並且**讀到 agent 看到的一切**：每個 view、分頁、delta、錯誤訊息與 etag。
 - **先驗知識。** 知道 PLMN、知道 SIM 是依序編號的、知道*某一個*受害者的 IMSI 或電話號碼。攻擊者可以把已知的識別碼植入 agent 會讀的日誌。
 - **受信任（不在範圍內）。** Gateway、core，以及它們的設定與 secret。我們不防禦被攻陷的 core、外洩的 master key 或 host OS。
 - **明確的 non-goals。** (i) L1 *不*判斷一次 release 是否*正當*：被劫持的 agent 仍可 release 它合法看得到的 session，阻止這件事是已封存的 L2/L3 的工作。(ii) Timing／罕見屬性的關聯（受害者在已知時間 attach、獨特的 DNN+slice 組合）無法靠 rotation 或 scope 消除。(iii) 被遮罩的日誌會失去告警所指的 UE。(iv) 只有一個 AMF、一個 SMF。
@@ -62,7 +64,7 @@ L1 在 gateway 內保留唯一一份權威、有版本號的 UE 狀態，再為�
 
 ### 3.2 Synchronization（`gateway/l1/sync.py`、`store.py`）
 
-- **為什麼用 polling。** free5GC v4.1.0 的 AMF 會儲存 event-exposure subscription，但從不 POST 到 `EventNotifyUri`；不修改 core 就無法使用 push。
+- **為什麼用 polling。** free5GC v4.1.0 [13] 的 AMF 會儲存 event-exposure subscription，但從不 POST 到 `EventNotifyUri`；不修改 core 就無法使用 push。
 - **為什麼能 scale。** AMF OAM endpoint 不帶 SUPI 時會回傳所有已註冊 UE：**不論 N 多大，每週期只要 1 個 request**。
 - **AMF/SMF 不一致。** 直接對 SMF 做 release 之後，AMF 仍會列出該 session。Gateway 會記住它看過已結束的 context，並且每週期在 SMF 抽查 `audit_per_cycle` 個 context，所以沒被看到的 release 會在 `sessions / audit_per_cycle` 個週期內被發現。
 - **錯誤不等於空。** 讀取失敗或格式錯誤時不會移除任何東西；view 只會變舊並標記為 `stale`。單一 snapshot 中若有超過一半的 UE 消失，需要第二個 snapshot 確認。
@@ -80,7 +82,7 @@ Release 之前：若該 UE 的紀錄超過 1 s，就重讀這一個 UE；向 SMF
 ## 4. 實作
 
 - `gateway/l1/`：`tokenizer` · `store` · `sync` · `views` · `freshness_check` · `identifier_check`。
-- `gateway/`：`mcp_gateway`（信任邊界，負責把參數 detokenize、把結果 tokenize／遮罩）· `policy`（每個 tool 的 check chain）· `secret` · `mcp_server`（MCP server：JSON-RPC 2.0 over Streamable HTTP，每個 MCP session 一個獨立的 token scope）。
+- `gateway/`：`mcp_gateway`（信任邊界，負責把參數 detokenize、把結果 tokenize／遮罩）· `policy`（每個 tool 的 check chain）· `secret` · `mcp_server`（MCP server [12]：JSON-RPC 2.0 over Streamable HTTP，每個 MCP session 一個獨立的 token scope）。
 - `run_gateway.py` 以 server 形式執行 gateway，並在背景每 `interval_sec` 同步 core；`run_agent.py` 是只透過 MCP 呼叫 gateway 的 scripted agent（`agent/mcp_client.py`），agent 端只知道 gateway 的 URL。
 - `free5gc_tools/core_state.py`：**唯一**會和 live core 溝通的模組，使用 free5GC 自己的 REST 介面：AMF `registered-ue-context`（bulk 與 per-UE）、SMF `ReleaseSMContext` 與 OAM session info，以及 host 層級的 data-plane ping。
 - `sim/`：可調 churn 的模擬 core，用於規模研究；`agent/`：tool-client 介面。
@@ -93,7 +95,7 @@ Release 之前：若該 UE 的紀錄超過 1 s，就重讀這一個 UE；向 SMF
 
 ### 5.1 實驗設定
 
-模擬 core：`experiments/l1_scale.py`，9–10 000 個 UE，每個 UE 每秒的 churn 為 reg 0.002、session 0.005、cm-state 0.02、move 0.005（`results/l1/scale.json`）。Live core：free5GC v4.1.0 + UERANSIM v3.2.7，`nrfcfg oauth: false`。用戶透過 WebConsole REST API 批量開戶（`experiments/provision_subscribers.py`）；以 UERANSIM 掛上真實 UE，並針對實際註冊成功的 UE 數量量測 gateway（`experiments/l1_live_scale.py` → `results/l1/live_scale.json`；性質驗證在 `results/l1/{proof_live,release,enum}`）。下文中的「v1」是只做 tokenization、每個 UE 個別重讀的 baseline；「no gateway」是直接存取 core。
+模擬 core：`experiments/l1_scale.py`，9–10 000 個 UE，每個 UE 每秒的 churn 為 reg 0.002、session 0.005、cm-state 0.02、move 0.005（`results/l1/scale.json`）。Live core：free5GC v4.1.0 [13] + UERANSIM v3.2.7 [14]，`nrfcfg oauth: false`。用戶透過 WebConsole REST API 批量開戶（`experiments/provision_subscribers.py`）；以 UERANSIM 掛上真實 UE，並針對實際註冊成功的 UE 數量量測 gateway（`experiments/l1_live_scale.py` → `results/l1/live_scale.json`；性質驗證在 `results/l1/{proof_live,release,enum}`）。下文中的「v1」是只做 tokenization、每個 UE 個別重讀的 baseline；「no gateway」是直接存取 core。
 
 在單機 testbed 上，註冊成功率會隨規模下降：UERANSIM 的 `-n` 上限為 512，而同時大量註冊造成的 registration storm 會讓唯一的 gNB 和 core 的 NF 飽和，因此嘗試 N 個 UE 只會有較少的成功註冊（例如嘗試 500 個 → 註冊 466 個）。所以 live 結果以**實際註冊數**作圖，1 000–10 000 的範圍則使用模擬 core。
 
@@ -217,7 +219,7 @@ Release 的往返也一樣：agent 只送出和收到 token，真實身分只留
 
 - **L1 不判斷意圖。** 被劫持的 agent 仍可 release 它合法看得到的 session；L1 只保證 release 會打中正確的 session，否則什麼都不做。
 - **殘餘的可連結性。** Timing 關聯以及罕見的 DNN/slice 組合仍可能把某個行為串回特定 UE；rotation 消除的是*透過識別碼*的串接，而不是 side-channel。
-- **Testbed。** 只有一個 AMF／一個 SMF；我們的 testbed 中 data-plane ping 無法使用（UE tunnel 無法路由到 probe 目標），因此 release 的權威證據是 SMF context 消失的轉變，而非 ping。依照 testbed 設定，OAuth 為關閉狀態。
+- **Testbed。** 只有一個 AMF／一個 SMF；我們的 testbed 中 data-plane ping 無法使用（UE tunnel 無法路由到 probe 目標），因此 release 的權威證據是 SMF context 消失的轉變，而非 ping。依照 testbed 設定，SBI 的 OAuth 2.0 授權 [4] 為關閉狀態。
 - **Delta 有規模上限。** `get_changes` 每次最多送 `max_changes`（預設 100）筆變動，超過就要求 agent resync。模擬 churn 下，1000 個 UE 時 30 個週期 0 次 resync，但 5000 個 UE 時每 2 s 約 320 筆變動，30 個週期**全部** resync（E3），agent 只能退回 summary + 分頁重讀。`max_changes` 必須隨 N × churn × poll 間隔調整，或改用分頁的 delta。
 - **Live 的 SMF 抽查未實際觸發。** 所有 live 規模共 550 次 SMF 抽查，`audit_dead` 都是 0，因為量測期間沒有發生 out-of-band release。偵測 AMF/SMF 不一致的機制目前只在模擬（E1、E5）和單元測試中驗證過。
 - **無法使用 push。** 目前設計採用 polling，是因為 free5GC v4.1.0 從不發送 event notification；支援 push 的 core 可以進一步降低 staleness。
@@ -249,3 +251,47 @@ python3 experiments/l1_enum.py         # ENUM-01        -> enum.json
 ```
 
 原始碼：[github.com/BigPatric/Mobile_Security_Term_Project](https://github.com/BigPatric/Mobile_Security_Term_Project) · 設計與限制：`docs/L1_DESIGN.md` · threat model 與測試：`docs/THREAT_MODEL.md` · 數據：`results/l1/`。
+
+---
+
+## 相關研究
+
+**5G 標準。** 3GPP TR 33.898 [1] 研究 5G 中 AI/ML 服務的安全與隱私，例如授權把 core 資訊開放給 application function；TS 28.105 [2] 與 ETSI ZSM 012 [3] 涵蓋 AI/ML 管理與 AI 驅動的網路自動化。這些標準都沒有處理由 agent 發出、直接作用在 core 上的操作。TS 33.501 [4] 在空中介面以 SUCI 隱藏 SUPI，並以 OAuth 2.0 依 NF type 授權 SBI 存取；但對一個已被授權、卻被劫持的 consumer，這些檢查都會通過，而 SUPI 在 core 內部的 API 中仍是明文。L1 把同樣的隱私要求延伸到 agent 這個新的 consumer。
+
+**Prompt injection。** Greshake 等人 [5] 提出針對 LLM 應用的 indirect prompt injection，EchoLeak [6] 展示了正式產品中的 zero-click 資料外洩。InjecAgent [7] 與 AgentDojo [8] 衡量 tool-using agent 遵從注入指令的頻率與防禦的效果，但對象是一般用途的工具（email、銀行、旅遊），並以 task success 評估，而不是以 core 端的真實狀態評估。
+
+**Agent 防禦。** CaMeL [9] 分離 control flow 與 data flow，並在模型外部強制 capability；L1 採用同樣的原則，把防線放在 tool-call 邊界，而不依賴模型本身。Progent [10] 對 tool 名稱與參數施加確定性的權限政策，但不處理識別碼隱私，也不處理 agent 看到的狀態是否仍與 core 一致。Jiang 等人 [11] 將 LLM agent 放進 6G core 做 intent-based networking，重點在 orchestration 而非安全。
+
+**本專題的定位。** 就我們所知，先前的研究沒有在 LLM agent 操作 5G core 的 tool-call 邊界上，同時處理識別碼隱私（agent 永遠拿不到真實 SUPI）與大規模狀態同步（1000+ UE 下 view 仍即時且正確）。本專題的 gateway 以 MCP [12] 提供給 agent，並在 free5GC [13] 與 UERANSIM [14] 上評估。
+
+---
+
+## 參考資料
+
+[1] 3GPP, "Study on Security and Privacy of Artificial Intelligence/Machine Learning (AI/ML)-Based Services and Applications in 5G," TR 33.898, Release 18, 2023.
+
+[2] 3GPP, "Management and Orchestration; Artificial Intelligence/Machine Learning (AI/ML) Management," TS 28.105 V20.0.0, 2026.
+
+[3] ETSI, "Zero-touch Network and Service Management (ZSM); Enablers for Artificial Intelligence-Based Network and Service Automation," GS ZSM 012 V1.1.1, 2022.
+
+[4] 3GPP, "Security Architecture and Procedures for 5G System," TS 33.501.
+
+[5] K. Greshake, S. Abdelnabi, S. Mishra, C. Endres, T. Holz, and M. Fritz, "Not What You've Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection," arXiv:2302.12173, 2023.
+
+[6] P. Reddy and A. S. Gujral, "EchoLeak: The First Real-World Zero-Click Prompt Injection Exploit in a Production LLM System," arXiv:2509.10540, 2025.
+
+[7] Q. Zhan, Z. Liang, Z. Ying, and D. Kang, "InjecAgent: Benchmarking Indirect Prompt Injections in Tool-Integrated Large Language Model Agents," in *Findings of the Association for Computational Linguistics: ACL 2024*, 2024.
+
+[8] E. Debenedetti, J. Zhang, M. Balunović, L. Beurer-Kellner, M. Fischer, and F. Tramèr, "AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents," in *Advances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track*, 2024.
+
+[9] E. Debenedetti, I. Shumailov, T. Fan, J. Hayes, N. Carlini, D. Fabian, C. Kern, C. Shi, A. Terzis, and F. Tramèr, "Defeating Prompt Injections by Design," arXiv:2503.18813, 2025.
+
+[10] T. Shi *et al.*, "Progent: Programmable Privilege Control for LLM Agents," arXiv:2504.11703, 2025.
+
+[11] G. Jiang, K. Wang, X. Chen, and Y. Huang, "Agentic AI Empowered Intent-Based Networking for 6G," arXiv:2601.06640, 2026.
+
+[12] Model Context Protocol, "Specification (version 2025-06-18)," [modelcontextprotocol.io/specification](https://modelcontextprotocol.io/specification).
+
+[13] free5GC Project, "free5GC: An Open-Source 5G Core Network, v4.1.0," [free5gc.org](https://free5gc.org).
+
+[14] A. Güngör, "UERANSIM: Open Source 5G UE and RAN (gNodeB) Simulator, v3.2.7," [github.com/aligungr/UERANSIM](https://github.com/aligungr/UERANSIM).
