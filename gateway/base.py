@@ -4,6 +4,7 @@ Which checks apply to which tool is decided by the policy config, not by the che
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
@@ -15,13 +16,13 @@ class CallContext:
     real_args: Dict[str, Any]   # detokenized: what the core will see
 
 
-class Check:
+class Check(ABC):
     kind: str = "check"
     layer: str = "L1"
 
+    @abstractmethod
     def screen(self, ctx: CallContext) -> Optional[Dict[str, Any]]:
         """None = pass, a block dict = stop the call."""
-        raise NotImplementedError
 
     def describe(self) -> str:
         return self.kind

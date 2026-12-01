@@ -11,3 +11,4 @@ attack_evidence.jsonl
 benchmark/offline_evidence.jsonl
 live_logs/
 *.bak
+*.pcap

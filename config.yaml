@@ -27,7 +27,6 @@ l1:
   views: {page_size: 50, max_changes: 100, min_group: 5}
   policy:
     untrusted_sources: [get_alert_logs]
-    untrusted_identifiers: mask          # mask | tokenize
     identifier_params: [supi_token, supi, imsi]
     tools:
       "*": {checks: [identifier]}

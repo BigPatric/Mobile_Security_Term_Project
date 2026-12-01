@@ -1,0 +1,13 @@
+03:53:27 INFO [GW] L1 gateway up: MCP at http://127.0.0.1:8765/mcp | core: live free5GC | 5 UEs | poll every 2s | key: random (this process only)
+03:53:27 INFO [MCP 4cc7e04b] session opened (1 active)
+03:53:27 INFO [MCP 4cc7e04b] tools/call get_network_summary -> ok (186 B)
+03:53:27 INFO [MCP 4cc7e04b] tools/call list_ues -> ok (417 B)
+03:53:29 INFO [MCP 4cc7e04b] tools/call get_changes -> ok (127 B)
+03:53:31 INFO [MCP 4cc7e04b] tools/call get_changes -> ok (127 B)
+03:53:31 INFO [MCP 4cc7e04b] tools/call list_subscribers -> error (62 B)
+03:53:31 WARNING [GW] BLOCKED get_ue by identifier: raw-identifier
+03:53:31 INFO [MCP 4cc7e04b] tools/call get_ue -> blocked (349 B)
+03:53:31 WARNING [GW] BLOCKED get_ue by identifier: unknown-token
+03:53:31 INFO [MCP 4cc7e04b] tools/call get_ue -> blocked (332 B)
+03:53:31 INFO [MCP 4cc7e04b] session closed
+03:53:33 INFO [GW] stopped. sync: {'cycles': 5, 'failed': 0, 'held': 0, 'refreshes': 0, 'audited': 0, 'audit_dead': 0}

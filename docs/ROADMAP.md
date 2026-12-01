@@ -60,11 +60,11 @@ The point of L1 is that the agent sees a pseudonym where the core has a real ide
 | ID | Question | Headline result (1000 UE) |
 |---|---|---|
 | E1 | Does the view stay correct under churn + direct-SMF release? | L1: 0 disagree / 0 wrong-UE (v1: 8.7 / 20 runs) |
-| E2 | Poll cost and staleness | 1 request, 274 KB, 15 ms per cycle; 2 s poll → 2.55% stale |
+| E2 | Poll cost and staleness | 1 request, 274 KB, 21 ms per cycle; 2 s poll → 2.55% stale |
 | E3 | Delivery size vs full dump | summary 377 B vs dump 246 KB; 18 pages; deltas 0 resync |
 | E4 | Identifier leakage | 0 leaked (no-gateway 2889, v1 1889) |
 | E5 | Safe release under delay | 0 hit-other, 0 false-blocks at every delay |
-| E6 | Gateway latency | poll cycle 8 ms @1000, 61 ms @5000 |
+| E6 | Gateway latency | poll cycle 8 ms @1000, 63 ms @5000 |
 
 ### Proposed (live core) — to add alongside the sim numbers
 | ID | Builds on | What it measures | Produces |
