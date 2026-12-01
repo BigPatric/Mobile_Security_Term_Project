@@ -1,0 +1,124 @@
+重新量測數據的步驟
+===================
+
+目的
+----
+A. Live（5.8、圖 1）：把 sync_ms 拆成 bulk_ms / audit_ms / diff_ms，並且在相同條件下量每個 N，
+   用來解釋為什麼 466 個 UE 的 sync_ms（53 ms）比較小 UE 數（63–69 ms）還低。
+B. 模擬（5.3、5.5、5.7，選做）：在原本的 Linux VM 上重跑 l1_scale.py。目前 results/l1/scale.json
+   是在 macOS arm64 / Python 3.15 上跑的，計時欄位（ms）和報告裡的 Linux 數字不同機器。
+   不受計時影響的數字（E1、E2 staleness、E3、E4、E5）兩台機器結果完全一致。
+
+程式已經改好（在這個分支上）：
+- experiments/l1_live_scale.py：每週期多記 bulk_ms、audit_ms、audit_n、diff_ms；新增 --audit N。
+- experiments/l1_scale.py：E4 在 5000 UE 也會算 no_gateway / v1；E2 在 5000 UE 也會計時 per-UE。
+
+
+0. 準備（Linux VM）
+-------------------
+    git fetch && git switch rerun-measurements && git pull
+    pip install -r requirements.txt
+    pytest tests                                   # 應該 48 passed
+    export MCP_GATEWAY_SECRET=<至少 32 個 hex 字元>   # 沒設也能跑，但 JSON 會記成 ephemeral
+
+    # 先備份舊的 live 結果：腳本會依 N 覆蓋同一個 N 的資料點
+    cp results/l1/live_scale.json results/l1/live_scale_v1.json
+
+
+A. Live：sync_ms 拆分
+---------------------
+預計要量的 N：10、45、96、176、466（和報告 5.8 的表一樣）。
+
+A1. 條件要一致（這次重測的重點）
+- 每個 N 之前都「完整重啟」core + WebConsole：
+  * WebConsole 每次 request 都會累加 NF profile，越跑越慢（README 有寫）。
+  * UE crash / 重啟會留下 ghost context，註冊數會比實際 attach 的多。
+  之前每個 N 是不同次執行、core 狀態不同，所以 sync_ms 的差異無法解釋。
+- 重啟後等 core 穩定（例如 30 s）再掛 UE；UE 全部 attach、PDU session 建好後再等 10 s 才開始量。
+- 每次記下時間和順序（見最後的紀錄表）。
+
+A2. 每個 N 的流程（每個指令開一個 terminal）
+    cd free5gc && sudo ./run.sh
+    cd UERANSIM && sudo ./build/nr-gnb -c config/free5gc-gnb.yaml
+    cd free5gc/webconsole && ./bin/webconsole -c ../config/webuicfg.yaml
+    python3 experiments/provision_subscribers.py 1000        # 只有第一次 / DB 被清掉時需要
+    cd UERANSIM && sudo ./build/nr-ue -c config/free5gc-ue.yaml -n N -t 2000
+        # -n 上限 512；466 用一個 instance 即可
+
+    # 預設（10 次 SMF 抽查 / 週期）
+    python3 experiments/l1_live_scale.py --cycles 10
+
+    # 不抽查（對照組）；一定要加 --out，不然會蓋掉上一行的同 N 資料點
+    python3 experiments/l1_live_scale.py --cycles 10 --audit 0 --out results/l1/live_scale_noaudit.json
+
+    # 量完：停掉 nr-ue、webconsole、core，再做下一個 N
+
+  N 較大時如果出現 stale=true 或 sync 失敗：
+    python3 experiments/l1_live_scale.py --cycles 10 --interval 5 --max-age 15
+  （有用到的話，所有 N 都用同一組參數，才能比較）
+
+A3. 每次跑完檢查
+- 開頭印出的「live core: N UE registered」要等於你掛上的 UE 數（不等就是有 ghost context，要重啟 core 重來）。
+- 每個週期：stale = False、last_error = null。
+- JSON 的 sync_stats：failed = 0、held = 0。
+- 預設那次 audit_n = 10；--audit 0 那次 audit_ms = 0。
+- sync_ms ≈ bulk_ms + audit_ms + diff_ms（diff_ms 應該只有零點幾 ms）。
+
+A4. 預期結果（模擬 core 上先試過，100 UE）
+    audit 10：sync 13.9 = bulk 3.2 + audit 10.4 + diff 0.3
+    audit 0 ：sync  3.1 = bulk 2.9 + audit 0   + diff 0.2
+  也就是 sync_ms 主要是每週期固定 10 次的 SMF 抽查，不是 bulk GET。
+  Live 上如果也是這樣，就能寫：sync_ms 由固定次數的 round-trip 主導，與 N 無關；
+  bulk_ms 才是隨 N 變大的部分（payload 變大）。
+
+
+B. 模擬：在 Linux VM 重跑 l1_scale.py（選做）
+---------------------------------------------
+    python3 experiments/l1_scale.py              # E1–E6 -> 覆蓋 results/l1/scale.json，約數分鐘
+
+- 不需要 testbed（用 sim/fake_free5gc.py）。
+- E2 在 5000 UE 會開 14 487 條 TCP 連線，跑完 1000 / 5000 後各 sleep 60 s 讓 port 釋放。
+  如果還是出現連線錯誤（port 用光）：
+    sudo sysctl -w net.ipv4.ip_local_port_range="1024 65535" net.ipv4.tcp_tw_reuse=1
+- 檢查：E2_cost 5000 那列 per_ue_requests 要是 14487、per_ue_ms 不是 null；
+        E4 5000 那列 no_gateway / v1 應為 14486 / 9486。
+- E3 5000 的 delta_2s_bytes_mean 仍會是 null（30 個週期全部 resync），這是設計上的限制，不是錯誤。
+
+
+C. 跑完後報告要改的地方
+-----------------------
+5.8（live）
+- sync_ms 的定義：「一次 bulk GET + versioned-store diff，不含 token」
+  改成「一次 bulk GET + versioned-store diff + 10 次 SMF 抽查」，並把表格換成新數據；
+  可以加 bulk_ms / audit_ms 兩欄，或另外放 --audit 0 的對照。
+- 「每個週期永遠只有一個 bulk request」這句本身沒錯，但 sync_ms 不是只量那一個 request，要分清楚。
+- 466 的說明：依新數據改寫（同條件下是否仍然較低；若仍較低，看是 bulk 還是 audit 造成）。
+- 「Secret 幾乎是免費的：1.9 ms（約一個週期的 3.6%）」的百分比要用新的 sync_ms 重算。
+- 第七章結論「token 成本不到一個週期的 4%」也要一起重算。
+- 圖 1：repo 裡沒有畫圖的腳本，要用新的 live_scale.json 重畫；說明裡「一個週期就是一次 bulk request」要改。
+- 5.7「live core 上 bulk-GET round-trip 每週期 53–69 ms（sync_ms 欄）」：sync_ms 含抽查，
+  要改成用 bulk_ms，或明說包含 10 次抽查。
+- §6「550 次 SMF 抽查」：新的總數 = 每個 N 的 sync_stats.audited 加總（預設那組）。
+
+5.3 / 5.5 / 5.7（模擬，只有做了 B 才需要）
+- 5.3 表：bulk ms、per-UE ms（5000 那格填上）、倍數（1000 UE 時 per_ue_ms / bulk_ms）。
+- 5.5 表：5000 那列 no gateway / v1 填上（14 486 / 9 486）。
+- 5.7：get_ue、summary、list-page（1000 UE）與 5000 UE 的 poll 週期 ms。
+- 沒做 B 的話：要嘛保留報告裡原本的 Linux 數字（只補 5.5 的 5000 列，它不受機器影響），
+  要嘛整組換成目前 scale.json 的 Mac 數字，不要混用。
+
+文字修正（不用重跑也要改）
+- 5.3：「約 2.5%」→「約 2.6%」（實測 2.55%）。
+- 5.4、§6：「每 2 s 約有 320 個 UE 變動」→「預期約 320 筆變動」（由 churn rate 算出，非量測值）。
+- 圖 3 說明可補一句：id 是 PDU session ID（每個 UE 各自從 1 編號），
+  區分 UE 的是 supi_token，區分 session 實例的是 etag。
+
+
+紀錄表（每次跑完填）
+--------------------
+N    | 日期時間 | core 重啟後第幾次 | 註冊數 | --audit | sync_ms | bulk_ms | audit_ms | diff_ms | 備註
+10   |          |                   |        | 10 / 0  |         |         |          |         |
+45   |          |                   |        | 10 / 0  |         |         |          |         |
+96   |          |                   |        | 10 / 0  |         |         |          |         |
+176  |          |                   |        | 10 / 0  |         |         |          |         |
+466  |          |                   |        | 10 / 0  |         |         |          |         |
