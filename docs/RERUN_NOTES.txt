@@ -53,6 +53,9 @@ A2. 每個 N 的流程（每個指令開一個 terminal）
 
     # 量完：停掉 nr-ue、webconsole、core，再做下一個 N
 
+    # [√]10 [√]50 [√]100 [√]250 []500
+
+
   N 較大時如果出現 stale=true 或 sync 失敗：
     python3 experiments/l1_live_scale.py --cycles 10 --interval 5 --max-age 15
   （有用到的話，所有 N 都用同一組參數，才能比較）
