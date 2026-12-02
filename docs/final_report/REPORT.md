@@ -10,7 +10,7 @@ GitHub：[github.com/BigPatric/Mobile_Security_Term_Project](https://github.com/
 
 電信業者開始讓 LLM agent 透過呼叫 5G core API（當作 tool）來處理網路維運工作，例如分流告警、釋放卡住的 session。這類 agent 會讀取不可信的文字（告警日誌），因此必須假設它可能被 indirect prompt injection 劫持；而且任何能讀到 agent 輸入的人，也能讀到 agent 看到的所有東西。一個天真的 agent 面對 1000+ UE 的 core 時，同時有兩個問題：它**絕不能持有真實的用戶身分**，但又需要一份**即時的狀態**，而這些 UE 會持續 attach、移動、斷線。
 
-這兩個目標互相拉扯：privacy 希望識別碼會變動、不帶任何資訊；synchronization 希望識別碼固定不變、狀態完整。本專題實作一個 **L1 gateway** 來化解這個衝突：在 gateway *內部*保留一份真實、有版本號的 UE 狀態，再交給每個 agent session 一份*假名化、精簡*的 view。我們在模擬 core（9 到 10 000 個 UE）以及實機 free5GC v4.1.0 + UERANSIM v3.2.7 testbed 上評估。Identifier leakage 在所有規模下都從 100% 降到 0%；不論 UE 數量多少，每個週期只需一次 bulk poll 就能讓 view 保持即時（1 個 request 對比數千個）；透過 gateway 發出的 release 要嘛打中 agent 看到的那個 session，要嘛什麼都不做，在各種延遲下 1000 次試驗皆 0 誤擊。在實機 core 上，真實 SUPI 只出現在 gateway 自己的 log，從未出現在任何給 agent 的結果裡。把實機 testbed 擴展到它能註冊的最大規模（10 到 466 個 UE），更新路徑維持平坦（一次 bulk poll，不論 N 都是 53–69 ms），每個用戶的 token 成本不到一個週期的 4%。因此**加上 privacy transform 不會拖累 synchronization**，這正是本報告要回答的核心問題。
+這兩個目標互相拉扯：privacy 希望識別碼會變動、不帶任何資訊；synchronization 希望識別碼固定不變、狀態完整。本專題實作一個 **L1 gateway** 來化解這個衝突：在 gateway *內部*保留一份真實、有版本號的 UE 狀態，再交給每個 agent session 一份*假名化、精簡*的 view。我們在模擬 core（9 到 10 000 個 UE）以及實機 free5GC v4.1.0 + UERANSIM v3.2.7 testbed 上評估。Identifier leakage 在所有規模下都從 100% 降到 0%；不論 UE 數量多少，每個週期只需一次 bulk poll 就能讓 view 保持即時（1 個 request 對比數千個）；透過 gateway 發出的 release 要嘛打中 agent 看到的那個 session，要嘛什麼都不做，在各種延遲下 1000 次試驗皆 0 誤擊。在實機 core 上，真實 SUPI 只出現在 gateway 自己的 log，從未出現在任何給 agent 的結果裡。把實機 testbed 擴展到它能註冊的最大規模（10 到 297 個 UE），更新路徑維持平坦（每週期一次 bulk poll 加上固定 10 次 SMF 抽查，不論 N 都是 44–54 ms），每個用戶的 token 成本不到一個週期更新時間的 3%。因此**加上 privacy transform 不會拖累 synchronization**，這正是本報告要回答的核心問題。
 
 > **範圍說明。** 本專題早期版本提出三層架構（L1 tokenization、L2 taint tracking、L3 procedure/rate verifier）。本報告刻意收斂到 **L1**，在大規模與實機環境下深入研究。三層架構的 prototype 封存於 git commit `03a6e45` 以及 `docs/final_report/latex/`。
 
@@ -97,7 +97,7 @@ Release 之前：若該 UE 的紀錄超過 1 s，就重讀這一個 UE；向 SMF
 
 模擬 core：`experiments/l1_scale.py`，9–10 000 個 UE，每個 UE 每秒的 churn 為 reg 0.002、session 0.005、cm-state 0.02、move 0.005（`results/l1/scale.json`）。Live core：free5GC v4.1.0 [13] + UERANSIM v3.2.7 [14]，`nrfcfg oauth: false`。用戶透過 WebConsole REST API 批量開戶（`experiments/provision_subscribers.py`）；以 UERANSIM 掛上真實 UE，並針對實際註冊成功的 UE 數量量測 gateway（`experiments/l1_live_scale.py` → `results/l1/live_scale.json`；性質驗證在 `results/l1/{proof_live,release,enum}`）。下文中的「v1」是只做 tokenization、每個 UE 個別重讀的 baseline；「no gateway」是直接存取 core。
 
-在單機 testbed 上，註冊成功率會隨規模下降：UERANSIM 的 `-n` 上限為 512，而同時大量註冊造成的 registration storm 會讓唯一的 gNB 和 core 的 NF 飽和，因此嘗試 N 個 UE 只會有較少的成功註冊（例如嘗試 500 個 → 註冊 466 個）。所以 live 結果以**實際註冊數**作圖，1 000–10 000 的範圍則使用模擬 core。
+在單機 testbed 上，註冊成功率會隨規模下降：UERANSIM 的 `-n` 上限為 512，而同時大量註冊造成的 registration storm 會讓唯一的 gNB 和 core 的 NF 飽和，因此嘗試 N 個 UE 只會有較少的成功註冊（例如嘗試 350 個 → 註冊 297 個）。所以 live 結果以**實際註冊數**作圖，1 000–10 000 的範圍則使用模擬 core。
 
 ### 5.2 Churn 下的同步正確性（E1）
 
@@ -116,14 +116,14 @@ L1 在任何規模下都不會和 core 不一致，也不會把 session 算到�
 
 | UEs | bulk req | bulk KB | bulk ms | per-UE req | per-UE ms |
 |----:|---------:|--------:|--------:|-----------:|----------:|
-| 1 000 | **1** | 273.9 | 20.6 | 2 890 | 3 189 |
-| 5 000 | **1** | 1 382.6 | 84.9 | 14 487 | — |
+| 1 000 | **1** | 273.9 | 8.1 | 2 890 | 2 528 |
+| 5 000 | **1** | 1 382.6 | 33.4 | 14 487 | 12 775 |
 
-不論 N 多大，每週期都只要 1 個 bulk request，在 1000 個 UE 時比 per-UE 快約 155 倍。Staleness 與 poll 間隔的關係：1 s → 1.23% 的讀取為 stale，2 s → 2.55%，5 s → 6.31%，30 s → 28.1%。2 s 的間隔（每分鐘 30 個 request）可把誤差維持在約 2.5%。
+不論 N 多大，每週期都只要 1 個 bulk request，在 1000 個 UE 時比 per-UE 快約 312 倍。Staleness 與 poll 間隔的關係：1 s → 1.23% 的讀取為 stale，2 s → 2.55%，5 s → 6.31%，30 s → 28.1%。2 s 的間隔（每分鐘 30 個 request）可把誤差維持在約 2.55%。
 
 ### 5.4 Delivery 大小（E3）
 
-在 1000 個 UE 時：完整 dump 為 245 710 bytes；L1 的 **summary 只有 377 bytes**，每頁上限約 7.9 KB（共 18 頁），2 s 的 delta 平均 5 937 bytes，30 個週期中 **0 次強制 resync**。在 5000 個 UE 時則相反：每 2 s 約有 320 個 UE 變動，超過 delta 上限 `max_changes`（100），因此 30 個週期**全部**回傳 `resync_required`（見 §6）。
+在 1000 個 UE 時：完整 dump 為 245 710 bytes；L1 的 **summary 只有 377 bytes**，每頁上限約 7.9 KB（共 18 頁），2 s 的 delta 平均 5 937 bytes，30 個週期中 **0 次強制 resync**。在 5000 個 UE 時則相反：每 2 s 預計 320 筆變動，超過 delta 上限 `max_changes`（100），因此 30 個週期**全部**回傳 `resync_required`（見 §6）。
 
 ### 5.5 Identifier leakage（E4）
 
@@ -133,7 +133,7 @@ L1 在任何規模下都不會和 core 不一致，也不會把 session 算到�
 |----:|-----------:|---:|-------:|--------------------:|
 | 100 | 289 | 189 | **0** | 378 |
 | 1 000 | 2 889 | 1 889 | **0** | 3 778 |
-| 5 000 | (n/a) | (n/a) | **0** | 18 972 |
+| 5 000 | 14 486 | 9 486 | **0** | 18 972 |
 
 L1 在任何規模下都零洩漏，baseline 的洩漏量則隨 UE 數量增加。
 
@@ -152,25 +152,35 @@ Gateway 關閉時，過時的 release 越來越容易打到*另一個* UE（120 
 
 ### 5.7 Gateway 延遲（E6）
 
-每次呼叫的計算延遲在次毫秒到數毫秒之間：1000 個 UE 時，`get_ue` 0.07 ms、summary 0.90 ms、list-page 3.2 ms；5000 個 UE 時一個完整 poll 週期約 63 ms。在 **live** core 上，對 WebConsole 的真實 bulk-GET round-trip 每週期為 **53–69 ms**（下表的 `sync_ms` 欄），這是網路 round-trip，而非 gateway 的計算時間。
+每次呼叫的計算延遲在次毫秒到數毫秒之間：1000 個 UE 時，`get_ue` 0.07 ms、summary 0.61 ms、list-page 2.7 ms；5000 個 UE 時一個完整 poll 週期約 36 ms。在 **live** core 上，對 WebConsole 的真實 bulk GET 每週期約 **10–13 ms**（5.8 拆解表的 `bulk_ms` 欄）；加上每週期 10 次 SMF 抽查後，整個更新週期（`sync_ms`）為 44–54 ms。這些都是網路 round-trip，而非 gateway 的計算時間。
 
 ### 5.8 Live scale：更新成本與 secret 的代價
 
-核心問題是：加上 per-subscriber tokenization 會不會拖慢更新？我們在 live core 上每個週期分別計時以隔離這個因素：更新路徑（`sync_ms`：一次 bulk GET + versioned-store diff，不含 token）、套上 token 後完整的 agent-facing view（`view_ms`、`view_kb`），以及 token 成本：冷啟動時產生整個 epoch 的 token（`tok_cold`），對比從 per-epoch cache 重新取得（`tok_warm`）。每個點取 10 個週期的中位數（`results/l1/live_scale.json`）：
+核心問題是：加上 per-subscriber tokenization 會不會拖慢更新？我們在 live core 上每個週期分別計時以隔離這個因素：更新路徑（`sync_ms`：一次 bulk GET + versioned-store diff + 10 次 SMF 抽查，不含 token；再拆成 `bulk_ms`、`audit_ms`、`diff_ms` 三段）、套上 token 後完整的 agent-facing view（`view_ms`、`view_kb`），以及 token 成本：冷啟動時產生整個 epoch 的 token（`tok_cold`），對比從 per-epoch cache 重新取得（`tok_warm`）。每個點取 10 個週期的中位數（`results/l1/live_scale.json`；關閉抽查的對照組為 `results/l1/live_scale_noaudit.json`）：
 
 | 已註冊 UEs | sync_ms | view_ms | view_kb | tok_cold ms | tok_warm ms | token 唯一且穩定 |
 |---------------:|--------:|--------:|--------:|------------:|------------:|:--------------------:|
-| 10 | 64.2 | 0.57 | 1.7 | 0.061 | 0.009 | ✓ |
-| 45 | 63.3 | 1.96 | 7.2 | 0.207 | 0.036 | ✓ |
-| 96 | 64.3 | 4.18 | 15.3 | 0.418 | 0.074 | ✓ |
-| 176 | 68.8 | 8.44 | 28.1 | 0.748 | 0.136 | ✓ |
-| 466 | 53.2 | 25.9 | 74.3 | 1.917 | 0.369 | ✓ |
+| 10 | 52.2 | 0.54 | 1.7 | 0.059 | 0.009 | ✓ |
+| 49 | 53.7 | 2.18 | 7.8 | 0.230 | 0.039 | ✓ |
+| 91 | 50.3 | 3.94 | 14.5 | 0.392 | 0.071 | ✓ |
+| 237 | 44.5 | 11.0 | 37.8 | 0.995 | 0.180 | ✓ |
+| 297 | 44.0 | 15.3 | 47.3 | 1.224 | 0.224 | ✓ |
 
-**更新路徑與 N 無關**：從 10 到 466 個 UE，`sync_ms` 都維持在 53–69 ms，因為每個週期永遠只有一個 bulk request，成本由網路 round-trip 主導。**Secret 幾乎是免費的**：466 個 UE 時，完整的冷啟動 mint 是 1.9 ms（約一個週期的 3.6%），而且每個小時 epoch 只付一次；其他週期從 cache 重新取得 token 只要 0.37 ms。在每個週期、每種規模下，token 都**唯一且穩定**（沒有碰撞）。`view_ms`／`view_kb` 量的是**所有頁合計**（`view_rows` = N），所以隨 N 線性成長；agent 實際每次拿到的單頁大小有上限（每頁 50 個 UE）。因此 privacy 與 synchronization 在真實硬體上同樣能同時成立，不只是在模擬中。
+`sync_ms` 的拆解（ms；各欄分別取中位數，所以相加不一定剛好等於 `sync_ms`；最後一欄是關閉 SMF 抽查的對照組）：
 
-![Live update cost vs. scale：從 10 到 466 個已註冊 UE，sync_ms 平穩維持在 53–69 ms，冷／暖 token mint 成本都接近零。](figures/live_scale.svg)
+| 已註冊 UEs | sync_ms | bulk_ms | audit_ms | diff_ms | sync_ms（`--audit 0`） |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 52.2 | 10.7 | 41.2 | 0.21 | 10.8 |
+| 49 | 53.7 | 12.6 | 39.8 | 0.40 | 11.9 |
+| 91 | 50.3 | 12.2 | 37.1 | 0.51 | 12.1 |
+| 237 | 44.5 | 10.4 | 34.5 | 0.70 | 8.3 |
+| 297 | 44.0 | 9.8 | 33.3 | 0.86 | 10.8 |
 
-*圖 1. 更新路徑（`sync_ms`）在各規模下都是平的，因為一個週期就是一次由網路 round-trip 主導的 bulk request；per-subscriber token 成本（`tok_cold` 每個 epoch 一次、`tok_warm` 走 cache）全程都貼近 baseline。*
+**更新路徑與 N 無關**：從 10 到 297 個 UE，`sync_ms` 的中位數都在 44–54 ms。拆開來看，約四分之三（74–79%）是每週期固定 10 次的 SMF 抽查（`audit_ms` 33–41 ms），bulk GET 本身只有 10–13 ms，store diff 不到 1 ms；關閉抽查時 `sync_ms` 降到 8–12 ms，幾乎全是 bulk GET。所以 `sync_ms` 由固定次數的 round-trip 主導，而不是 UE 數；會隨 N 成長的只有 bulk GET 的 payload 與 `diff_ms`（0.2 → 0.9 ms），在這個範圍內都很小。`audit_ms` 在較大的 N 略低（41 → 33 ms），讓 `sync_ms` 看起來隨 N 稍微下降；抽查次數固定為 10 次、與 N 無關，這只是 SMF round-trip 在不同次執行間的變異，不代表 UE 越多越快。**Secret 幾乎是免費的**：297 個 UE 時，完整的冷啟動 mint 是 1.2 ms（約一個週期 `sync_ms` 的 2.8%），而且每個小時 epoch 只付一次；其他週期從 cache 重新取得 token 只要 0.22 ms。在每個週期、每種規模下，token 都**唯一且穩定**（沒有碰撞）。`view_ms`／`view_kb` 量的是**所有頁合計**（`view_rows` = N），所以隨 N 線性成長；agent 實際每次拿到的單頁大小有上限（每頁 50 個 UE）。因此 privacy 與 synchronization 在真實硬體上同樣能同時成立，不只是在模擬中。
+
+![Live update cost vs. scale：從 10 到 297 個已註冊 UE，sync_ms 平穩維持在 44–54 ms（其中 bulk GET 10–13 ms），冷／暖 token mint 成本都接近零。](figures/live_scale.svg)
+
+*圖 1. 更新路徑（`sync_ms`）在各規模下都是平的：每個週期固定是一次 bulk GET（`bulk_ms`）加上 10 次 SMF 抽查，由網路 round-trip 主導；per-subscriber token 成本（`tok_cold` 每個 epoch 一次、`tok_warm` 走 cache）全程都貼近 baseline。*
 
 ### 5.9 Live core：privacy、release、enumeration
 
@@ -220,16 +230,16 @@ Release 的往返也一樣：agent 只送出和收到 token，真實身分只留
 - **L1 不判斷意圖。** 被劫持的 agent 仍可 release 它合法看得到的 session；L1 只保證 release 會打中正確的 session，否則什麼都不做。
 - **殘餘的可連結性。** Timing 關聯以及罕見的 DNN/slice 組合仍可能把某個行為串回特定 UE；rotation 消除的是*透過識別碼*的串接，而不是 side-channel。
 - **Testbed。** 只有一個 AMF／一個 SMF；我們的 testbed 中 data-plane ping 無法使用（UE tunnel 無法路由到 probe 目標），因此 release 的權威證據是 SMF context 消失的轉變，而非 ping。依照 testbed 設定，SBI 的 OAuth 2.0 授權 [4] 為關閉狀態。
-- **Delta 有規模上限。** `get_changes` 每次最多送 `max_changes`（預設 100）筆變動，超過就要求 agent resync。模擬 churn 下，1000 個 UE 時 30 個週期 0 次 resync，但 5000 個 UE 時每 2 s 約 320 筆變動，30 個週期**全部** resync（E3），agent 只能退回 summary + 分頁重讀。`max_changes` 必須隨 N × churn × poll 間隔調整，或改用分頁的 delta。
+- **Delta 有規模上限。** `get_changes` 每次最多送 `max_changes`（預設 100）筆變動，超過就要求 agent resync。模擬 churn 下，1000 個 UE 時 30 個週期 0 次 resync，但 5000 個 UE 時每 2 s 預計 320 筆變動，30 個週期**全部** resync（E3），agent 只能退回 summary + 分頁重讀。`max_changes` 必須隨 N × churn × poll 間隔調整，或改用分頁的 delta。
 - **Live 的 SMF 抽查未實際觸發。** 所有 live 規模共 550 次 SMF 抽查，`audit_dead` 都是 0，因為量測期間沒有發生 out-of-band release。偵測 AMF/SMF 不一致的機制目前只在模擬（E1、E5）和單元測試中驗證過。
 - **無法使用 push。** 目前設計採用 polling，是因為 free5GC v4.1.0 從不發送 event notification；支援 push 的 core 可以進一步降低 staleness。
-- **Live 規模上限。** 單機 free5GC + UERANSIM testbed 達不到 1 000 個同時在線的 live UE。UERANSIM 的 `-n` 上限是 512，而一次啟動數百個 UE 會造成 registration storm，讓唯一的 gNB 與 core 的 NF 飽和：timer 逾時、UE 執行 **local PDU-session release**（自行拆除 session 而不通知網路），負載夠高時 NF 會 crash。由於 local release 不會被 AMF 看到，殘留的「ghost」context 會在 UE crash 或重啟的多次執行間累積，回報的註冊數可能遠超過實際 attach 的數量（多次執行後我們觀察到 >2 000），直到重啟 core 清掉記憶體中的狀態為止。因此 live 評估只做到能穩定註冊的最大規模（466 個 UE），1 000–10 000 則依賴模擬 core。這種網路不知情的 release 不斷累積，本身正是 L1 每週期 SMF 抽查（§3.2、E5）要偵測的 AMF/SMF staleness 問題。
+- **Live 規模上限。** 單機 free5GC + UERANSIM testbed 達不到 1 000 個同時在線的 live UE。UERANSIM 的 `-n` 上限是 512，而一次啟動數百個 UE 會造成 registration storm，讓唯一的 gNB 與 core 的 NF 飽和：timer 逾時、UE 執行 **local PDU-session release**（自行拆除 session 而不通知網路），負載夠高時 NF 會 crash。由於 local release 不會被 AMF 看到，殘留的「ghost」context 會在 UE crash 或重啟的多次執行間累積，回報的註冊數可能遠超過實際 attach 的數量（多次執行後我們觀察到 >2 000），直到重啟 core 清掉記憶體中的狀態為止。因此 live 評估只做到單機能穩定註冊的規模（本報告的 live 量測最多 297 個已註冊 UE），1 000–10 000 則依賴模擬 core。這種網路不知情的 release 不斷累積，本身正是 L1 每週期 SMF 抽查（§3.2、E5）要偵測的 AMF/SMF staleness 問題。
 
 ---
 
 ## 7. 結論
 
-在把 LLM agent 視為已被劫持的前提下，L1 給它一份關於 1000+ UE core 的即時、精簡、假名化的狀態，並讓它能安全地依此採取行動。在 9–10 000 個模擬 UE 以及 live free5GC testbed（驗證到 466 個已註冊 UE）上，identifier leakage 為 0%，每週期一次 bulk poll 就能維持 view 的正確性，release 也一定綁定到 agent 看到的那個 session。關鍵在於 privacy transform 幾乎沒有成本：在 live core 上，更新路徑不隨 N 增加，per-subscriber tokenization 的成本不到一個週期的 4%，而且每個 epoch 只付一次。Privacy 與 synchronization 這兩個通常互相衝突的目標，透過「唯一一份真實資料只留在 gateway 內、真實識別碼永不跨越邊界」的方式同時達成，而且是在真實硬體上，不只是在模擬中。
+在把 LLM agent 視為已被劫持的前提下，L1 給它一份關於 1000+ UE core 的即時、精簡、假名化的狀態，並讓它能安全地依此採取行動。在 9–10 000 個模擬 UE 以及 live free5GC testbed（驗證到 297 個已註冊 UE）上，identifier leakage 為 0%，每週期一次 bulk poll 就能維持 view 的正確性，release 也一定綁定到 agent 看到的那個 session。關鍵在於 privacy transform 幾乎沒有成本：在 live core 上，更新路徑不隨 N 增加，per-subscriber tokenization 的成本不到一個週期更新時間的 3%，而且每個 epoch 只付一次。Privacy 與 synchronization 這兩個通常互相衝突的目標，透過「唯一一份真實資料只留在 gateway 內、真實識別碼永不跨越邊界」的方式同時達成，而且是在真實硬體上，不只是在模擬中。
 
 ---
 
